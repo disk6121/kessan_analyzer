@@ -226,7 +226,7 @@ def render_progress_table(stock_meta, combined_data):
         fiscal_month = int(
             fiscal_month.split("年")[1].split("月期")[0]
         )
-    except:
+    except:
         fiscal_month = None
 
     # ----------------------------------
