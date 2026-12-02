@@ -216,162 +216,371 @@ def get_progress_judgement(progress_pct, quarter):
 
 
 
+
+
+
 def render_progress_table(stock_meta, combined_data):
 
-    fiscal_month = stock_meta.get("analyzed_period")
-    fiscal_month = int(fiscal_month.split("年")[1].split("月期")[0])
-    period_str = stock_meta.get("analyzed_period", "")
+    fiscal_month = stock_meta.get("analyzed_period", "")
 
-    # 4Qなら表示しない
-    if "4Q" in period_str:
-        return
+    try:
 
-    try:
-        fiscal_year = int(period_str[:4])
+        fiscal_month = int(
 
-        if "1Q" in period_str:
-            q = "1Q"
-        elif "2Q" in period_str:
-            q = "2Q"
-        elif "3Q" in period_str:
-            q = "3Q"
-        else:
-            return
+            fiscal_month.split("年")[1].split("月期")[0]
 
-    except:
-        return
+        )
 
-    current_key = f"{fiscal_year}_{q}"
-    prior_key = f"{fiscal_year-1}_{q}"
+    except:
 
-    current_data = combined_data.get(current_key, {})
-    prior_data = combined_data.get(prior_key, {})
+        fiscal_month = None
 
-    ap = stock_meta.get("annual_performance", {})
-    forecast = get_latest_forecast(ap)
+    # ----------------------------------
 
-    metrics = [
-        ("売上高", "revenue"),
-        ("営業利益", "operating_income"),
-        ("純利益", "net_income")
-    ]
+    # ① combined_dataから四半期一覧を取得
 
-    rows = []
+    # ----------------------------------
 
-    for name, key in metrics:
+    available_periods = []
 
-        current_value = current_data.get(key)
-        prior_value = prior_data.get(key)
-        forecast_value = forecast.get(key)
+    for key in combined_data.keys():
 
-        # 前年同期比
-        if current_value and prior_value:
-            yoy = (current_value-prior_value)/prior_value*100
-            yoy_str = f"{yoy:+.1f}%"
-        else:
-            yoy_str = "-"
+        try:
 
-        # 進捗率
-        if current_value and forecast_value:
-            progress = current_value/forecast_value*100
-            progress_str = f"{progress:.1f}%"
-        else:
-            progress = None
-            progress_str = "-"
+            year, quarter = key.split("_")
 
-        rows.append({
-            "項目": name,
-            f"{fiscal_year-1}年{fiscal_month}月期{q}":
-                f"{prior_value:,.0f} 百万円" if prior_value else "-",
+            if quarter in ["1Q", "2Q", "3Q"]:
 
-            f"{fiscal_year}年{fiscal_month}月期{q}":
-                f"{current_value:,.0f} 百万円" if current_value else "-",
+                available_periods.append(
 
-            "前年同期比":
-                yoy_str,
+                    (int(year), quarter)
 
-            "通期予想進捗率":
-                progress_str,
+                )
 
-            "達成度判定":
-                get_progress_judgement(progress, q)
-        })
+        except:
 
-    df = pd.DataFrame(rows)
+            continue
 
-    def style_table(df):
+    # 重複排除・新しい順に並べる
 
-        styles = pd.DataFrame(
-            "",
-            index=df.index,
-            columns=df.columns
-        )
+    available_periods = sorted(
 
-        # 前年同期
-        styles.iloc[:,1] = "background-color:#fafafa"
+        set(available_periods),
 
-        # 当期
-        styles.iloc[:,2] = "background-color:#eef7ff"
+        reverse=True
 
-        # 前年同期比
-        for col in df.columns:
-            if "前年同期比" in col:
+    )
 
-                for idx in df.index:
+    if not available_periods:
 
-                    val = str(df.loc[idx,col])
+        return
 
-                    if val.startswith("+"):
-                        styles.loc[idx,col] = (
-                            "color:green;font-weight:bold"
-                        )
+    # ----------------------------------
 
-                    elif val.startswith("-") and val != "-":
-                        styles.loc[idx,col] = (
-                            "color:red;font-weight:bold"
-                        )
+    # ② combined_dataの最新四半期を初期値にする
 
-        # 判定列
-        for idx in df.index:
+    # ----------------------------------
 
-            judge = df.loc[idx,"達成度判定"]
+    default_period = available_periods[0]
 
-            if "◎" in judge:
-                styles.loc[idx,"達成度判定"] = (
-                    "background-color:#d8f5d8;font-weight:bold"
-                )
+    period_str = stock_meta.get("analyzed_period", "")
 
-            elif "○" in judge:
-                styles.loc[idx,"達成度判定"] = (
-                    "background-color:#edf7d6"
-                )
+    try:
 
-            elif "△" in judge:
-                styles.loc[idx,"達成度判定"] = (
-                    "background-color:#fff2cc"
-                )
+        analyzed_year = int(period_str[:4])
 
-            elif "×" in judge:
-                styles.loc[idx,"達成度判定"] = (
-                    "background-color:#ffd6d6;font-weight:bold"
-                )
+        if "3Q" in period_str:
 
-        return styles
+            analyzed_quarter = "3Q"
 
-    st.write("#### 📊 四半期進捗状況")
+        elif "2Q" in period_str:
 
-    st.dataframe(
-        df.style.apply(style_table, axis=None),
-        hide_index=True,
-        width="stretch"
-    )
+            analyzed_quarter = "2Q"
 
-    if forecast:
-        net_income = forecast.get("net_income", {})
-        forecast_profit = stock_meta.get("net_income_forecast") or 0
-        
-        if forecast_profit/1000000  != net_income:
-            st.warning("★★★業績予想の修正あり★★★")
-            st.write(f"純利益  　：  {net_income}百万円    ---→    {forecast_profit/1000000}百万円")
-    
+        elif "1Q" in period_str:
 
+            analyzed_quarter = "1Q"
+
+        else:
+
+            analyzed_quarter = None
+
+    except:
+
+        analyzed_quarter = None
+
+        analyzed_year = None
+
+    default_period = (analyzed_year, analyzed_quarter)
+
+    if default_period not in available_periods:
+
+        default_period = available_periods[0]
+
+    # ----------------------------------
+
+    # ③ プルダウン
+
+    # ----------------------------------
+
+    period_options = [
+
+        f"{year}年{fiscal_month or ''}月期 {quarter}"
+
+        for year, quarter in available_periods
+
+    ]
+
+    default_index = available_periods.index(
+
+        default_period
+
+    )
+
+    selected_label = st.selectbox(
+
+        "表示する決算期",
+
+        period_options,
+
+        index=default_index,
+
+        key=f"progress_period_{stock_meta.get('ticker')}"
+
+    )
+
+    selected_index = period_options.index(selected_label)
+
+    fiscal_year, q = available_periods[selected_index]
+
+    # ----------------------------------
+
+    # ④ 選択期と前年同期のデータ取得
+
+    # ----------------------------------
+
+    current_key = f"{fiscal_year}_{q}"
+
+    prior_key = f"{fiscal_year-1}_{q}"
+
+    current_data = combined_data.get(current_key, {})
+
+    prior_data = combined_data.get(prior_key, {})
+
+    ap = stock_meta.get("annual_performance", {})
+
+    forecast = get_latest_forecast(ap)
+
+    metrics = [
+
+        ("売上高", "revenue"),
+
+        ("営業利益", "operating_income"),
+
+        ("純利益", "net_income")
+
+    ]
+
+    rows = []
+
+    for name, key in metrics:
+
+        current_value = current_data.get(key)
+
+        prior_value = prior_data.get(key)
+
+        forecast_value = forecast.get(key)
+
+        # 前年同期比
+
+        if (
+
+            current_value is not None
+
+            and prior_value not in (None, 0)
+
+        ):
+
+            yoy = (
+
+                (current_value-prior_value)
+
+                / prior_value * 100
+
+            )
+
+            yoy_str = f"{yoy:+.1f}%"
+
+        else:
+
+            yoy_str = "-"
+
+        # 進捗率
+
+        if (
+
+            current_value is not None
+
+            and forecast_value not in (None, 0)
+
+        ):
+
+            progress = (
+
+                current_value / forecast_value * 100
+
+            )
+
+            progress_str = f"{progress:.1f}%"
+
+        else:
+
+            progress = None
+
+            progress_str = "-"
+
+        rows.append({
+
+            "項目": name,
+
+            f"{fiscal_year-1}年{fiscal_month or ''}月期{q}":
+
+                f"{prior_value:,.0f} 百万円"
+
+                if prior_value is not None else "-",
+
+            f"{fiscal_year}年{fiscal_month or ''}月期{q}":
+
+                f"{current_value:,.0f} 百万円"
+
+                if current_value is not None else "-",
+
+            "前年同期比": yoy_str,
+
+            "通期予想進捗率": progress_str,
+
+            "達成度判定":
+
+                get_progress_judgement(progress, q)
+
+        })
+
+    df = pd.DataFrame(rows)
+
+    # ----------------------------------
+
+    # ⑤ 表の装飾
+
+    # ----------------------------------
+
+    def style_table(df):
+
+        styles = pd.DataFrame(
+
+            "",
+
+            index=df.index,
+
+            columns=df.columns
+
+        )
+
+        styles.iloc[:, 1] = "background-color:#fafafa"
+
+        styles.iloc[:, 2] = "background-color:#eef7ff"
+
+        for col in df.columns:
+
+            if "前年同期比" in col:
+
+                for idx in df.index:
+
+                    val = str(df.loc[idx, col])
+
+                    if val.startswith("+"):
+
+                        styles.loc[idx, col] = (
+
+                            "color:green;font-weight:bold"
+
+                        )
+
+                    elif val.startswith("-") and val != "-":
+
+                        styles.loc[idx, col] = (
+
+                            "color:red;font-weight:bold"
+
+                        )
+
+        for idx in df.index:
+
+            judge = df.loc[idx, "達成度判定"]
+
+            if "◎" in judge:
+
+                styles.loc[idx, "達成度判定"] = (
+
+                    "background-color:#d8f5d8;font-weight:bold"
+
+                )
+
+            elif "○" in judge:
+
+                styles.loc[idx, "達成度判定"] = (
+
+                    "background-color:#edf7d6"
+
+                )
+
+            elif "△" in judge:
+
+                styles.loc[idx, "達成度判定"] = (
+
+                    "background-color:#fff2cc"
+
+                )
+
+            elif "×" in judge:
+
+                styles.loc[idx, "達成度判定"] = (
+
+                    "background-color:#ffd6d6;font-weight:bold"
+
+                )
+
+        return styles
+
+    st.dataframe(
+
+        df.style.apply(style_table, axis=None),
+
+        hide_index=True,
+
+        width="stretch"
+
+    )
+
+    # ----------------------------------
+
+    # ⑥ 業績予想修正チェック
+
+    # ----------------------------------
+
+    if forecast:
+
+        net_income = forecast.get("net_income", {})
+
+        forecast_profit = stock_meta.get("net_income_forecast") or 0
+
+        if forecast_profit / 1000000 != net_income:
+
+            st.warning("★★★業績予想の修正あり★★★")
+
+            st.write(
+
+                f"純利益 ： {net_income}百万円 "
+
+                f"---→ {forecast_profit/1000000}百万円"
+
+            )
