@@ -243,7 +243,7 @@ def render_progress_table(stock_meta, combined_data):
             except:
             continue
 
-    # 重複排除・新しい順に並べる
+    # 重複排除・新しい順に並べる
     available_periods = sorted(
         set(available_periods),
         reverse=True
