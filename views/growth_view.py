@@ -240,7 +240,7 @@ def render_progress_table(stock_meta, combined_data):
                 available_periods.append(
                     (int(year), quarter)
                 )
-            except:
+        except:
             continue
 
     # 重複排除・新しい順に並べる
