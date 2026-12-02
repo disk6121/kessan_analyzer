@@ -74,7 +74,7 @@ def render_analysis_visuals(stock_meta, combined_data, seg_by_quarter):
         
         with st.form(key=f"sidebar_edit_form_{ticker}"):
 
-            render_basic_info(stock_meta)
+            render_basic_info(stock_meta, combined_data)
 
             render_annual_editor(stock_meta)
 
