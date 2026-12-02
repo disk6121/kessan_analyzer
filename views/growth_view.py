@@ -252,9 +252,9 @@ def render_progress_table(stock_meta, combined_data):
         return
 
     # ---------------------------------
-    # ② サイドバーで選択した決算期の情報を表示
+    # ② combined_dataの最新四半期を初期値にする
     # ----------------------------------
-
+    default_period = available_periods[0]
     period_str = stock_meta.get("analyzed_period", "")
     try:
         analyzed_year = int(period_str[:4])
