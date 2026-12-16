@@ -1,4 +1,5 @@
 
+from database.db import get_watchlist
 import streamlit as st
 import pandas as pd
 import re
