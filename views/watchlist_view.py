@@ -49,22 +49,23 @@ def render_watchlist_info(stock_meta):
 
     st.markdown("##### 📝 投資情報")
 
-    # 投資メモ
-    st.markdown("**投資メモ**")
-    st.write(investment_memo if investment_memo else "（未登録）")
 
     # 投資候補・評価
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
 
     with col1:
+        st.markdown("**投資メモ**")
+        st.write(investment_memo if investment_memo else "（未登録）")
+    
+    with col2:
         st.markdown("**長期投資候補**")
         st.write("✅ ON" if is_favorite else "OFF")
 
-    with col2:
+    with col3:
         st.markdown("**短期投資候補**")
         st.write("✅ ON" if is_short_term else "OFF")
 
-    with col3:
+    with col4:
         st.markdown("**評価**")
         st.write(evaluation if evaluation else "（未登録）")
 
