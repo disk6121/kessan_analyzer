@@ -16,7 +16,9 @@ from views.sidebar.segment_editor import render_segment_editor
 from views.sidebar.quarter_actual_viewer import render_quarter_actual_viewer
 from views.sidebar.segment_viewer import render_segment_viewer
 from views.user_forecast import render_user_forecast
+from views.watchlist_view import render_watchlist_info
 from utils.create_segdata_utils import create_segment_dataframe
+
 
 # ---------------------------------------------------------
 # 
@@ -34,6 +36,10 @@ def render_analysis_visuals(stock_meta, combined_data, seg_by_quarter):
         unsafe_allow_html=True
     )
 
+     # ウォッチリストの投資情報を表示
+    render_watchlist_info(stock_meta)
+    st.divider()
+    
     render_growth_table(stock_meta)
 
     render_progress_table(stock_meta, combined_data)
