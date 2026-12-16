@@ -35,7 +35,8 @@ def render_analysis_visuals(stock_meta, combined_data, seg_by_quarter):
         f"<h2 style='font-size: 28px; font-weight: bold;'>📋 {stock_meta['company_name']}{exchange_str} 決算分析ダッシュボード</h2>", 
         unsafe_allow_html=True
     )
-
+    
+    st.divider()
      # ウォッチリストの投資情報を表示
     render_watchlist_info(stock_meta)
     st.divider()
