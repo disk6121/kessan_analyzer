@@ -47,9 +47,6 @@ def render_watchlist_info(stock_meta):
     is_favorite = False if pd.isna(is_favorite) else bool(is_favorite)
     is_short_term = False if pd.isna(is_short_term) else bool(is_short_term)
 
-    st.markdown("##### 📝 投資情報")
-
-
     # 投資候補・評価
     col1, col2, col3, col4 = st.columns(4)
 
