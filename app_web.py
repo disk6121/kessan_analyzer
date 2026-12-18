@@ -16,6 +16,7 @@ from views.peer_comparison import render_peer_comparison
 from views.investment_report import render_investment_report
 from services.analysis_loader import restore_analysis_to_session
 from services.analysis_loader import load_saved_reports_to_session
+from services.analysis_loader import restore_saved_user_data_to_session
 from services.gemini_service import investigate_topic
 from services.gemini_service import investigate_custom_query
 from services.analysis_manager import manage_analysis
@@ -826,6 +827,8 @@ if not df_db.empty:
                 st.session_state.current_analysis = analysis
 
                 load_saved_reports_to_session(analysis["meta"]["ticker"])
+
+                restore_saved_user_data_to_session(ticker)
 
 if st.session_state.get("current_analysis"):
     analysis = st.session_state.current_analysis
