@@ -824,10 +824,12 @@ if not df_db.empty:
 
                 analysis = manage_analysis(uploaded_files,api_key)
 
+                ticker = analysis["meta"]["ticker"]
+                
                 st.session_state.current_analysis = analysis
 
-                load_saved_reports_to_session(analysis["meta"]["ticker"])
-
+                load_saved_reports_to_session(ticker)
+                
                 restore_saved_user_data_to_session(ticker)
 
 if st.session_state.get("current_analysis"):
