@@ -224,3 +224,52 @@ def load_saved_reports_to_session(ticker):
             st.session_state.reports_dict = {
                 "事業概要": reports
             }
+
+def restore_saved_user_data_to_session(ticker):
+    """
+    最新PDF解析時に、DBに保存されている
+    調査メモと同業他社比較をSession Stateへ復元する。
+
+    最新の財務分析結果は変更しない。
+    """
+
+    # 既存データを取得
+    loaded = prepare_analysis_for_view(ticker)
+
+    # ---------------------------------
+    # 既存データがない場合
+    # ---------------------------------
+    if loaded is None:
+
+        st.session_state.deep_dive_memo_input = ""
+        st.session_state.deep_dive_memo = ""
+
+        # 比較表は描画側で新規作成させる
+        st.session_state.peer_comparison_df = None
+
+        return
+
+    # ---------------------------------
+    # 調査メモの復元
+    # ---------------------------------
+    saved_memo = loaded.get("deep_dive_memo")
+
+    memo = saved_memo if saved_memo is not None else ""
+
+    st.session_state.deep_dive_memo_input = memo
+    st.session_state.deep_dive_memo = memo
+
+    # ---------------------------------
+    # 同業他社比較の復元
+    # ---------------------------------
+    saved_peer_df = loaded.get("peer_comparison")
+
+    if (
+        isinstance(saved_peer_df, pd.DataFrame)
+        and not saved_peer_df.empty
+    ):
+        st.session_state.peer_comparison_df = saved_peer_df.copy()
+
+    else:
+        # 比較表がない場合は描画側で新規作成
+        st.session_state.peer_comparison_df = None
