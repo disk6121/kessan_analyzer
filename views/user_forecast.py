@@ -438,6 +438,20 @@ def render_user_forecast(stock_meta, combined_data=None):
     if auto_result_key in st.session_state:
         forecast_df = st.session_state[auto_result_key].copy()
 
+
+    # --------------------------------
+    # 数値・文字列混在によるTypeError対策
+    # --------------------------------
+
+    forecast_columns = [
+        "独自予想(1期目)",
+        "独自予想(2期目)"
+    ]
+
+    for col in forecast_columns:
+        if col in forecast_df.columns:
+            forecast_df[col] = forecast_df[col].astype(object)
+    
     # --------------------------------
     # 1期目自動計算ボタン
     # --------------------------------
