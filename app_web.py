@@ -1003,6 +1003,10 @@ if not df_db.empty:
 # 【1-7】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
 
+
+# 【1-7】過去の分析結果詳細の呼び出し
+    st.write("#### 📂 過去の分析結果を呼び出す")
+
     if "selected_ticker" in st.session_state:
         ticker = st.session_state.pop("selected_ticker")
         st.session_state.input_ticker = ticker
@@ -1015,86 +1019,129 @@ if not df_db.empty:
     ).strip()
 
     if input_ticker:
-        loaded = prepare_analysis_for_view(input_ticker)
-        if loaded:
-            # 保存済みデータをセッションに復元
-            restore_analysis_to_session(input_ticker, loaded)
+        # 現在の分析結果を取得
+        current_analysis = st.session_state.get(
+            "current_analysis",
+            {}
+        )
 
-            # 現在の分析結果を明示的に設定
-            st.session_state.current_analysis = {
-                "meta": loaded["meta"],
-                "combined": loaded["combined"],
-                "seg": loaded["seg"],
-                "source": "pdf"
-            }
+        current_meta = current_analysis.get("meta", {})
+        current_ticker = str(
+            current_meta.get("ticker", "")
+        ).replace(".T", "").strip()
 
-            st.info(
-                f"📁 データベースから過去データをロードしました。"
-                f"対象企業: {loaded['meta']['company_name']} "
-                f"({loaded['meta']['ticker']}.T)"
-            )
+        # 銘柄が変わった場合、または分析結果がない場合だけDBから読み込む
+        if (
+            not current_analysis
+            or current_ticker != input_ticker
+        ):
 
-            # 企業名を取得
-            company_name = loaded["meta"].get(
-                "company_name",
-                ""
-            )
+            loaded = prepare_analysis_for_view(input_ticker)
 
-            # 最新決算短信をWeb検索
-            render_web_kessan_search(
-                input_ticker,
-                company_name,
-                api_key
-            )
+            if loaded:
+                # 保存済みデータをセッションに復元
+                restore_analysis_to_session(
+                    input_ticker,
+                    loaded
+                )
 
-            # 従来の分析画面
-            analysis = st.session_state.current_analysis
+                # 現在の分析結果を設定
+                st.session_state.current_analysis = {
+                    "meta": loaded["meta"],
+                    "combined": loaded["combined"],
+                    "seg": loaded["seg"],
+                    "source": "pdf"
+                }
 
-            render_analysis_visuals(
-                analysis["meta"],
-                analysis["combined"],
-                analysis["seg"]
-            )
+                current_analysis = st.session_state.current_analysis
+
+                st.info(
+                    f"📁 データベースから過去データをロードしました。"
+                    f"対象企業: {loaded['meta']['company_name']} "
+                    f"({loaded['meta']['ticker']}.T)"
+                )
+
+            else:
+                st.error(
+                    "該当する企業の保存データが見つかりませんでした。"
+                )
+
+                st.stop()
 
         else:
-            st.error(
-                "該当する企業の保存データが見つかりませんでした。"
-            )
+            # すでに同じ銘柄の分析結果がある場合は再ロードしない
+            current_analysis = st.session_state.current_analysis
 
-    
+        # 企業名を取得
+        company_name = current_analysis["meta"].get(
+            "company_name",
+            ""
+        )
+
+        # 最新決算短信をWeb検索
+        render_web_kessan_search(
+            input_ticker,
+            company_name,
+            api_key
+        )
+
+
 # ---------------------------------------------------------
 # 【構成２】分析エリア（新規解析）
 # ---------------------------------------------------------
 
-# 【2-1】新規の決算短信分析
-    if not input_ticker:
+# 【2-1-1】新規の決算短信分析
+if not input_ticker:
 
-        st.divider()
-        st.subheader("📥 新しい決算短信PDFを解析する")
-        uploaded_files = st.file_uploader("決算短信のPDFファイルを選択（複数可）", type=["pdf"], accept_multiple_files=True, key="new_uploader")
+    st.divider()
+    st.subheader("📥 新しい決算短信PDFを解析する")
 
-        if uploaded_files:
-            if st.button("すべての決算をまとめて徹底分析", type="primary", key="analyze_btn"):
+    uploaded_files = st.file_uploader(
+        "決算短信のPDFファイルを選択（複数可）",
+        type=["pdf"],
+        accept_multiple_files=True,
+        key="new_uploader"
+    )
 
-                analysis = manage_analysis(uploaded_files,api_key)
+    if uploaded_files:
 
-                ticker = analysis["meta"]["ticker"]
-                
-                st.session_state.current_analysis = analysis
+        if st.button(
+            "すべての決算をまとめて徹底分析",
+            type="primary",
+            key="analyze_btn"
+        ):
 
-                load_saved_reports_to_session(ticker)
-                
-                restore_saved_user_data_to_session(ticker)
+            analysis = manage_analysis(
+                uploaded_files,
+                api_key
+            )
+
+            ticker = analysis["meta"]["ticker"]
+
+            st.session_state.current_analysis = analysis
+
+            load_saved_reports_to_session(ticker)
+
+            restore_saved_user_data_to_session(ticker)
+
+
+# ---------------------------------------------------------
+# 【2-1-2】分析結果の共通表示
+# ---------------------------------------------------------
 
 if st.session_state.get("current_analysis"):
+
     analysis = st.session_state.current_analysis
- 
+
     if "reports_dict" not in st.session_state:
         st.session_state.reports_dict = {}
 
-
     if analysis.get("source") in ("pdf", "web"):
-        render_analysis_visuals(analysis["meta"], analysis["combined"], analysis["seg"])
+        render_analysis_visuals(
+            analysis["meta"],
+            analysis["combined"],
+            analysis["seg"]
+        )
 
 
 # 【2-2】AI定型調査     
