@@ -220,6 +220,7 @@ def get_progress_judgement(progress_pct, quarter):
 
 
 def render_progress_table(stock_meta, combined_data):
+    st.write("#### 📊 前年同期比較")
     fiscal_month = stock_meta.get("analyzed_period", "")
 
     try:
