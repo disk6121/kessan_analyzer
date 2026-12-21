@@ -36,7 +36,7 @@ def prepare_analysis_data(
     kpi_pack = replace_nan(meta.get("kpi_data", {}))
     reports_json_str = json.dumps(reports_dict, ensure_ascii=False)
     peer_comparison_json = (
-        st.session_state.peer_comparison_df.to_json(
+        peer_comparison_df.to_json(
             orient="records",
             force_ascii=False
         )
