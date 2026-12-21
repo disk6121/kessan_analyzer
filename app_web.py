@@ -1003,10 +1003,6 @@ if not df_db.empty:
 # 【1-7】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
 
-
-# 【1-7】過去の分析結果詳細の呼び出し
-    st.write("#### 📂 過去の分析結果を呼び出す")
-
     if "selected_ticker" in st.session_state:
         ticker = st.session_state.pop("selected_ticker")
         st.session_state.input_ticker = ticker
@@ -1079,11 +1075,12 @@ if not df_db.empty:
         )
 
         # 最新決算短信をWeb検索
-        render_web_kessan_search(
-            input_ticker,
-            company_name,
-            api_key
-        )
+        with st.expander("最新決算取得"):
+            render_web_kessan_search(
+                input_ticker,
+                company_name,
+                api_key
+            )
 
 
 # ---------------------------------------------------------
