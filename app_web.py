@@ -185,10 +185,6 @@ def render_web_kessan_search(ticker, company_name, api_key):
         width="stretch"
     )
 
-    st.caption(
-        "検索結果から企業公式IRサイトの決算短信PDFを開き、"
-        "PDFのURLをコピーしてください。"
-    )
 
     # ------------------------------------------
     # ② PDFのURLを入力
@@ -1004,16 +1000,13 @@ if not df_db.empty:
                 show_date=True,
             )
 
-    
 # 【1-7】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
+
     if "selected_ticker" in st.session_state:
         ticker = st.session_state.pop("selected_ticker")
         st.session_state.input_ticker = ticker
-        analysis = prepare_analysis_for_view(ticker)
-        if analysis is not None:
-            restore_analysis_to_session(ticker, analysis)
-            st.session_state.current_analysis = analysis
+
     input_ticker = st.text_input(
         "企業の証券コード（4桁）",
         key="input_ticker",
@@ -1021,28 +1014,32 @@ if not df_db.empty:
         placeholder="例: 7203"
     ).strip()
 
-
     if input_ticker:
         loaded = prepare_analysis_for_view(input_ticker)
         if loaded:
+            # 保存済みデータをセッションに復元
             restore_analysis_to_session(input_ticker, loaded)
+
+            # 現在の分析結果を明示的に設定
+            st.session_state.current_analysis = {
+                "meta": loaded["meta"],
+                "combined": loaded["combined"],
+                "seg": loaded["seg"],
+                "source": "pdf"
+            }
+
             st.info(
                 f"📁 データベースから過去データをロードしました。"
                 f"対象企業: {loaded['meta']['company_name']} "
                 f"({loaded['meta']['ticker']}.T)"
             )
 
-            current_analysis = st.session_state.get(
-                "current_analysis",
-                {}
+            # 企業名を取得
+            company_name = loaded["meta"].get(
+                "company_name",
+                ""
             )
 
-            company_name = (
-                current_analysis.get("meta", {}).get("company_name", "")
-                if current_analysis
-                else ""
-            )
-            
             # 最新決算短信をWeb検索
             render_web_kessan_search(
                 input_ticker,
@@ -1051,18 +1048,20 @@ if not df_db.empty:
             )
 
             # 従来の分析画面
+            analysis = st.session_state.current_analysis
+
             render_analysis_visuals(
-                st.session_state.current_analysis["meta"],
-                st.session_state.current_analysis["combined"],
-                st.session_state.current_analysis["seg"]
+                analysis["meta"],
+                analysis["combined"],
+                analysis["seg"]
             )
 
         else:
             st.error(
-               "該当する企業の保存データが見つかりませんでした。"
+                "該当する企業の保存データが見つかりませんでした。"
             )
 
-
+    
 # ---------------------------------------------------------
 # 【構成２】分析エリア（新規解析）
 # ---------------------------------------------------------
