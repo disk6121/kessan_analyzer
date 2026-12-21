@@ -29,6 +29,652 @@ from services.announcement_service import get_days_until_announcement
 from services.announcement_service import get_days_diff
 from views.analysis_view import render_analysis_visuals
 
+import re
+import time
+import requests
+import streamlit as st
+
+from bs4 import BeautifulSoup
+from pypdf import PdfReader
+from io import BytesIO
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from urllib.parse import urljoin
+
+# =========================================================
+# api取得
+# =========================================================
+api_key = os.environ.get("GEMINI_API_KEY")
+if not api_key:
+    api_key = st.sidebar.text_input("Gemini API Keyを入力してください", type="password")
+
+
+# =========================================================
+# Web取得設定
+# =========================================================
+
+TDNET_BASE_URL = "https://www.release.tdnet.info/inbs/"
+TDNET_LIST_URL = "https://www.release.tdnet.info/inbs/I_list_001_{date}.html"
+
+TDNET_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+
+MAX_PDF_SIZE = 30 * 1024 * 1024
+
+
+# =========================================================
+# 証券コードの正規化
+# =========================================================
+
+def normalize_tdnet_code(code):
+
+    code = str(code).strip().upper()
+
+    # TDnetでは4桁コードの末尾に0が付く形式がある
+    if len(code) == 5 and code.endswith("0"):
+        code = code[:4]
+
+    return code
+
+
+# =========================================================
+# TDnet公開ページから決算短信を検索
+# =========================================================
+
+def search_latest_kessan(ticker, days=31):
+
+    ticker = normalize_tdnet_code(ticker)
+
+    session = requests.Session()
+    session.headers.update(TDNET_HEADERS)
+
+    results = []
+
+    today = datetime.now(
+        ZoneInfo("Asia/Tokyo")
+    ).date()
+
+    for day_offset in range(days):
+
+        target_date = today - timedelta(days=day_offset)
+        date_str = target_date.strftime("%Y%m%d")
+
+        page_url = TDNET_LIST_URL.format(date=date_str)
+
+        # 同じ日の2ページ目以降も取得
+        page_count = 0
+
+        while page_url and page_count < 10:
+
+            page_count += 1
+
+            try:
+                response = session.get(
+                    page_url,
+                    timeout=15
+                )
+
+                if response.status_code != 200:
+                    break
+
+                response.encoding = response.apparent_encoding
+
+                soup = BeautifulSoup(
+                    response.text,
+                    "html.parser"
+                )
+
+                # 開示一覧の行を取得
+                for tr in soup.find_all("tr"):
+
+                    cells = tr.find_all("td")
+
+                    if len(cells) < 4:
+                        continue
+
+                    row_text = tr.get_text(
+                        " ",
+                        strip=True
+                    )
+
+                    # 証券コードを確認
+                    row_code = normalize_tdnet_code(
+                        cells[1].get_text(strip=True)
+                    )
+
+                    if row_code != ticker:
+                        continue
+
+                    # 表題を取得
+                    title = cells[3].get_text(
+                        " ",
+                        strip=True
+                    )
+
+                    # 決算短信以外は除外
+                    if "決算短信" not in title:
+                        continue
+
+                    # PDFリンクを取得
+                    pdf_link = None
+
+                    for a in cells[3].find_all("a", href=True):
+
+                        href = a["href"]
+
+                        if ".pdf" in href.lower():
+                            pdf_link = urljoin(
+                                page_url,
+                                href
+                            )
+                            break
+
+                    if not pdf_link:
+                        continue
+
+                    company_name = cells[2].get_text(
+                        " ",
+                        strip=True
+                    )
+
+                    time_text = cells[0].get_text(
+                        " ",
+                        strip=True
+                    )
+
+                    results.append({
+                        "date": target_date.strftime("%Y-%m-%d"),
+                        "time": time_text,
+                        "ticker": ticker,
+                        "company_name": company_name,
+                        "title": title,
+                        "pdf_url": pdf_link,
+                        "source_url": page_url,
+                        "is_correction": (
+                            "訂正" in title
+                            or "修正" in title
+                        )
+                    })
+
+                # 次ページのリンクを取得
+                next_url = None
+
+                for a in soup.find_all("a", href=True):
+
+                    link_text = a.get_text(
+                        " ",
+                        strip=True
+                    )
+
+                    if "次へ" in link_text:
+
+                        next_url = urljoin(
+                            page_url,
+                            a["href"]
+                        )
+                        break
+
+                page_url = next_url
+
+                # TDnetへの連続アクセスを抑制
+                time.sleep(0.15)
+
+            except requests.RequestException:
+                break
+
+    # 日付・時刻の新しい順
+    results.sort(
+        key=lambda x: (
+            x["date"],
+            x["time"]
+        ),
+        reverse=True
+    )
+
+    return results
+
+
+# =========================================================
+# PDFをダウンロード
+# =========================================================
+
+def download_kessan_pdf(pdf_url):
+
+    response = requests.get(
+        pdf_url,
+        headers=TDNET_HEADERS,
+        timeout=30,
+        stream=True
+    )
+
+    response.raise_for_status()
+
+    content = bytearray()
+
+    for chunk in response.iter_content(
+        chunk_size=1024 * 1024
+    ):
+
+        if not chunk:
+            continue
+
+        content.extend(chunk)
+
+        if len(content) > MAX_PDF_SIZE:
+            raise ValueError(
+                "PDFサイズが30MBを超えています。"
+            )
+
+    pdf_bytes = bytes(content)
+
+    # PDFファイルか確認
+    if not pdf_bytes.startswith(b"%PDF"):
+        raise ValueError(
+            "取得したファイルがPDFではありません。"
+        )
+
+    return pdf_bytes
+
+
+# =========================================================
+# PDFの内容を確認
+# =========================================================
+
+def validate_kessan_pdf(pdf_bytes, expected_ticker):
+
+    try:
+
+        reader = PdfReader(
+            BytesIO(pdf_bytes)
+        )
+
+        if reader.is_encrypted:
+            raise ValueError(
+                "暗号化されたPDFは解析できません。"
+            )
+
+        if len(reader.pages) == 0:
+            raise ValueError(
+                "PDFにページがありません。"
+            )
+
+        # 最初の2ページからテキストを取得
+        first_text = ""
+
+        for page in reader.pages[:2]:
+
+            first_text += (
+                page.extract_text() or ""
+            )
+
+        if not first_text.strip():
+            raise ValueError(
+                "PDFから文字情報を取得できません。"
+            )
+
+        # PDF内の証券コードを確認
+        code_matches = re.findall(
+            r"コード番号\s*[:：]?\s*([0-9A-Z]{4,5})",
+            first_text
+        )
+
+        normalized_codes = [
+            normalize_tdnet_code(x)
+            for x in code_matches
+        ]
+
+        expected_ticker = normalize_tdnet_code(
+            expected_ticker
+        )
+
+        if expected_ticker not in normalized_codes:
+
+            raise ValueError(
+                "PDF内の証券コードが検索対象と一致しません。"
+                f" 対象：{expected_ticker}"
+                f" PDF内：{normalized_codes}"
+            )
+
+        # 決算短信であることを確認
+        if "決算短信" not in first_text:
+
+            raise ValueError(
+                "PDF内に「決算短信」の記載がありません。"
+            )
+
+        return {
+            "valid": True,
+            "text": first_text,
+            "page_count": len(reader.pages)
+        }
+
+    except ValueError:
+        raise
+
+    except Exception as e:
+
+        raise ValueError(
+            f"PDFの検証に失敗しました: {e}"
+        )
+
+
+# =========================================================
+# Streamlit UploadedFile互換アダプター
+# =========================================================
+
+class WebPDFFile:
+
+    def __init__(self, name, pdf_bytes):
+
+        self.name = name
+        self._buffer = BytesIO(pdf_bytes)
+
+    def getbuffer(self):
+
+        return self._buffer.getbuffer()
+
+    def getvalue(self):
+
+        return self._buffer.getvalue()
+
+    def read(self, *args):
+
+        return self._buffer.read(*args)
+
+    def seek(self, *args):
+
+        return self._buffer.seek(*args)
+
+
+# =========================================================
+# 検索結果を画面に表示
+# =========================================================
+
+def render_web_kessan_search(ticker):
+
+    st.divider()
+
+    st.write("#### 🌐 最新の決算短信をWebから取得")
+
+    if st.button(
+        "🔍 TDnetから決算短信を検索する",
+        key=f"web_search_{ticker}",
+        width="stretch"
+    ):
+
+        with st.spinner(
+            "TDnetの公開情報を検索しています..."
+        ):
+
+            try:
+
+                results = search_latest_kessan(
+                    ticker,
+                    days=31
+                )
+
+                st.session_state.web_kessan_results = results
+                st.session_state.web_kessan_ticker = ticker
+                st.session_state.web_kessan_selected = None
+                st.session_state.web_kessan_pdf = None
+
+            except Exception as e:
+
+                st.error(
+                    f"検索に失敗しました: {e}"
+                )
+
+    results = st.session_state.get(
+        "web_kessan_results"
+    )
+
+    if results is None:
+        return
+    if len(results) == 0:
+        st.warning(
+            "過去31日間に該当する決算短信は見つかりませんでした。"
+            "企業IRサイトまたは手動PDF添付をご利用ください。"
+        )
+        return
+
+    if st.session_state.get(
+        "web_kessan_ticker"
+    ) != ticker:
+        return
+
+    if len(results) == 0:
+
+        st.warning(
+            "過去31日間に該当する決算短信は見つかりませんでした。"
+            "企業IRサイトまたは手動PDF添付をご利用ください。"
+        )
+
+        return
+
+    st.success(
+        f"{len(results)}件の決算短信候補が見つかりました。"
+    )
+
+    options = []
+
+    for i, item in enumerate(results):
+
+        correction_label = (
+            "【訂正・修正】"
+            if item["is_correction"]
+            else ""
+        )
+
+        label = (
+            f'{item["date"]} {item["time"]} '
+            f'{correction_label}'
+            f'{item["title"]}'
+        )
+
+        options.append(label)
+
+    selected_index = st.selectbox(
+        "分析する決算短信を選択してください",
+        options=range(len(options)),
+        format_func=lambda x: options[x],
+        key=f"web_kessan_select_{ticker}"
+    )
+
+    selected = results[selected_index]
+
+    st.write("**選択した資料の情報**")
+
+    st.write(f'会社名：{selected["company_name"]}')
+    st.write(f'証券コード：{selected["ticker"]}')
+    st.write(f'公表日：{selected["date"]}')
+    st.write(f'資料名：{selected["title"]}')
+
+    if selected["is_correction"]:
+
+        st.warning(
+            "訂正・修正を含む資料です。"
+            "訂正前の資料と取り違えないよう確認してください。"
+        )
+
+    st.markdown(
+        f'[TDnetのPDFを開く]({selected["pdf_url"]})'
+    )
+
+    if st.button(
+        "📥 選択したPDFを取得・確認する",
+        key=f"web_download_{ticker}",
+        width="stretch"
+    ):
+
+        with st.spinner(
+            "PDFをダウンロードして内容を確認しています..."
+        ):
+
+            try:
+
+                pdf_bytes = download_kessan_pdf(
+                    selected["pdf_url"]
+                )
+
+                validation = validate_kessan_pdf(
+                    pdf_bytes,
+                    ticker
+                )
+
+                st.session_state.web_kessan_pdf = {
+                    "bytes": pdf_bytes,
+                    "selected": selected,
+                    "validation": validation
+                }
+
+                st.success(
+                    "PDFの取得と証券コードの確認が完了しました。"
+                )
+
+            except Exception as e:
+
+                st.session_state.web_kessan_pdf = None
+
+                st.error(
+                    f"PDFの取得・確認に失敗しました: {e}"
+                )
+
+    # PDF取得後の解析ボタン
+    pdf_data = st.session_state.get(
+        "web_kessan_pdf"
+    )
+
+    if not pdf_data:
+        return
+
+    if pdf_data["selected"]["pdf_url"] != selected["pdf_url"]:
+        return
+
+    st.info(
+        f'PDFページ数：{pdf_data["validation"]["page_count"]}ページ'
+    )
+
+    st.caption(
+        "PDF内の証券コードと決算短信の記載を確認しました。"
+    )
+
+    # 同一決算期の上書き確認は解析後に行う
+    if st.button(
+        "🤖 この決算短信をGeminiで分析する",
+        type="primary",
+        key=f"web_analyze_{ticker}",
+        width="stretch"
+    ):
+
+        analyze_web_kessan(
+            ticker,
+            api_key
+        )
+
+
+# =========================================================
+# Web取得PDFを既存解析処理に渡す
+# =========================================================
+
+def analyze_web_kessan(ticker, api_key):
+
+    if not api_key:
+        st.error(
+            "Gemini API Keyが設定されていません。"
+        )
+        return
+
+    pdf_data = st.session_state.get(
+        "web_kessan_pdf"
+    )
+    if not pdf_data:
+        st.error("PDFが取得されていません。")
+        return
+    
+    selected = pdf_data["selected"]
+
+    pdf_file = WebPDFFile(
+        name=f'{ticker}_{selected["date"]}_決算短信.pdf',
+        pdf_bytes=pdf_data["bytes"]
+    )
+
+    try:
+
+        with st.spinner(
+            "Geminiで決算短信を分析しています..."
+        ):
+
+            # 既存の分析処理を利用
+            analysis = manage_analysis(
+                [pdf_file],
+                api_key
+            )
+
+            if not analysis:
+                raise ValueError(
+                    "分析結果を取得できませんでした。"
+                )
+
+            # Web取得情報を付加
+            analysis["source"] = "web"
+
+            analysis["source_metadata"] = {
+                "source_type": "TDnet",
+                "source_url": selected["pdf_url"],
+                "listing_url": selected["source_url"],
+                "published_date": selected["date"],
+                "published_time": selected["time"],
+                "document_title": selected["title"],
+                "is_correction": selected["is_correction"],
+                "retrieved_at": datetime.now(
+                    ZoneInfo("Asia/Tokyo")
+                ).isoformat()
+            }
+
+            # 検索対象と解析結果の証券コードを照合
+            analyzed_ticker = normalize_tdnet_code(
+                analysis["meta"].get("ticker", "")
+            )
+
+            if analyzed_ticker != normalize_tdnet_code(ticker):
+
+                raise ValueError(
+                    "解析結果の証券コードが検索対象と一致しません。"
+                    f" 検索対象：{ticker}"
+                    f" 解析結果：{analyzed_ticker}"
+                )
+
+            # Web取得情報をセッションに保存
+            st.session_state.current_analysis = analysis
+
+            st.session_state.web_analysis_pending = True
+
+            st.session_state.web_analysis_metadata = (
+                analysis["source_metadata"]
+            )
+
+            st.success(
+                "決算短信の分析が完了しました。"
+            )
+
+            st.rerun()
+
+    except Exception as e:
+
+        st.error(
+            f"Web取得PDFの分析に失敗しました: {e}"
+        )
+
+        st.info(
+            "必要に応じて、従来のPDF添付機能をご利用ください。"
+        )
+
+
 
 # ---------------------------------------------------------
 # タイトル
@@ -68,9 +714,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-api_key = os.environ.get("GEMINI_API_KEY")
-if not api_key:
-    api_key = st.sidebar.text_input("Gemini API Keyを入力してください", type="password")
 
 # ---------------------------------------------------------
 # 【構成１】ウォッチリスト（既存データ）
@@ -779,33 +1422,45 @@ if not df_db.empty:
     
 # 【1-7】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
-
-    # --------------------------------------------------------
-    # 同業他社比較から会社を切り替え
-    # --------------------------------------------------------
     if "selected_ticker" in st.session_state:
         ticker = st.session_state.pop("selected_ticker")
         st.session_state.input_ticker = ticker
         analysis = prepare_analysis_for_view(ticker)
         if analysis is not None:
-            restore_analysis_to_session(ticker,analysis)
+            restore_analysis_to_session(ticker, analysis)
             st.session_state.current_analysis = analysis
-    
     input_ticker = st.text_input(
-        "企業の証券コード（4桁）", 
+        "企業の証券コード（4桁）",
         key="input_ticker",
-        max_chars=4, 
+        max_chars=4,
         placeholder="例: 7203"
     ).strip()
+
 
     if input_ticker:
         loaded = prepare_analysis_for_view(input_ticker)
         if loaded:
-            restore_analysis_to_session(input_ticker,loaded)
-            st.info(f"📁 データベースから過去データをロードしました。対象企業: {loaded["meta"]['company_name']} ({loaded["meta"]['ticker']}.T)")
-            render_analysis_visuals(st.session_state.current_analysis["meta"],  st.session_state.current_analysis["combined"],  st.session_state.current_analysis["seg"])###　描画処理
+            restore_analysis_to_session(input_ticker, loaded)
+            st.info(
+                f"📁 データベースから過去データをロードしました。"
+                f"対象企業: {loaded['meta']['company_name']} "
+                f"({loaded['meta']['ticker']}.T)"
+            )
+
+            # Webから最新決算短信を検索
+            render_web_kessan_search(input_ticker)
+
+            # 従来の分析画面
+            render_analysis_visuals(
+                st.session_state.current_analysis["meta"],
+                st.session_state.current_analysis["combined"],
+                st.session_state.current_analysis["seg"]
+            )
+
         else:
-            st.error(f"⚠️ 証券コード「{input_ticker}」の分析データはデータベースに見つかりませんでした。先に下のフォームからPDFを解析してください。")
+            st.error(
+               "該当する企業の保存データが見つかりませんでした。"
+            )
 
 
 # ---------------------------------------------------------
@@ -839,7 +1494,7 @@ if st.session_state.get("current_analysis"):
         st.session_state.reports_dict = {}
 
 
-    if analysis.get("source") == "pdf":
+    if analysis.get("source") in ("pdf", "web"):
         render_analysis_visuals(analysis["meta"], analysis["combined"], analysis["seg"])
 
 
@@ -933,3 +1588,4 @@ if st.session_state.get("current_analysis"):
  
         st.success(f"🎉 {analysis['meta']['company_name']} のデータを【統合保存】しました！")
         st.rerun() 
+
