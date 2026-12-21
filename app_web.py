@@ -1031,6 +1031,17 @@ if not df_db.empty:
                 f"対象企業: {loaded['meta']['company_name']} "
                 f"({loaded['meta']['ticker']}.T)"
             )
+
+            current_analysis = st.session_state.get(
+                "current_analysis",
+                {}
+            )
+
+            company_name = (
+                current_analysis.get("meta", {}).get("company_name", "")
+                if current_analysis
+                else ""
+            )
             
             # 最新決算短信をWeb検索
             render_web_kessan_search(
