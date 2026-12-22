@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import re
@@ -40,83 +39,277 @@ def parse_json_dict(value):
     return {}
 
 
-def calculate_ttm(combined_data, period_str):
-    """
-    直近1年実績を計算する。
-    TTM = 当期累計 - 前年同期累計 + 前期通期実績
-    """
-
-    result = {
-        "revenue": None,
-        "operating_income": None,
-        "net_income": None
-    }
-
-    if not isinstance(combined_data, dict):
-        return result
-
+def get_period_info(period_str):
+    """決算期から年度・四半期を取得。"""
     match = re.search(
         r"(\d+)年.*?(\d+)Q",
         str(period_str)
     )
 
     if not match:
-        return result
+        return None, None
 
-    fiscal_year = int(match.group(1))
-    quarter = int(match.group(2))
+    return int(match.group(1)), int(match.group(2))
 
-    # 4QはTTM計算対象外
-    if quarter == 4:
-        return result
 
-    q = f"{quarter}Q"
+def calculate_ordinary_from_forecast(
+    operating_income,
+    stock_meta
+):
+    """
+    会社予想の営業利益と経常利益の差額を反映。
 
-    current_key = f"{fiscal_year}_{q}"
-    prior_key = f"{fiscal_year - 1}_{q}"
-    previous_full_year_key = f"{fiscal_year - 1}_4Q"
+    経常利益 = 営業利益
+             - (会社予想営業利益 - 会社予想経常利益)
 
-    current_data = combined_data.get(current_key, {})
-    prior_data = combined_data.get(prior_key, {})
-    previous_full_year_data = combined_data.get(
-        previous_full_year_key, {}
+    予想データが不足する場合は営業利益を採用。
+    """
+
+    if operating_income is None:
+        return None
+
+    annual_perf = parse_json_dict(
+        stock_meta.get("annual_performance")
     )
 
-    if not all([
-        isinstance(current_data, dict),
-        isinstance(prior_data, dict),
-        isinstance(previous_full_year_data, dict)
-    ]):
+    forecast = get_latest_forecast(annual_perf)
+
+    forecast_operating = to_number(
+        forecast.get("operating_income")
+    )
+
+    forecast_ordinary = to_number(
+        forecast.get("ordinary_income")
+    )
+
+    if (
+        forecast_operating is not None
+        and forecast_ordinary is not None
+    ):
+        return (
+            operating_income
+            - (forecast_operating - forecast_ordinary)
+        )
+
+    return operating_income
+
+
+def calculate_ttm(combined_data, period_str):
+    """
+    直近1年実績を計算する。
+
+    1Q～3Q：
+    当期累計 - 前年同期累計 + 前期通期実績
+
+    4Q：
+    当期4Q累計実績をそのまま使用。
+    """
+
+    result = {
+        "revenue": None,
+        "operating_income": None,
+        "ordinary_income": None,
+        "net_income": None
+    }
+
+    if not isinstance(combined_data, dict):
+        return result
+
+    fiscal_year, quarter = get_period_info(period_str)
+
+    if fiscal_year is None or quarter is None:
+        return result
+
+    current_key = f"{fiscal_year}_{quarter}Q"
+
+    current_data = combined_data.get(current_key, {})
+
+    if not isinstance(current_data, dict):
         return result
 
     metrics = [
         "revenue",
         "operating_income",
+        "ordinary_income",
         "net_income"
     ]
 
-    for metric in metrics:
+    # 4Qは累計値をそのまま使用
+    if quarter == 4:
 
-        values = [
-            current_data.get(metric),
-            prior_data.get(metric),
-            previous_full_year_data.get(metric)
-        ]
-
-        try:
-            values = [to_number(v) for v in values]
-
-            if any(v is None for v in values):
-                continue
-
-            result[metric] = (
-                values[0]
-                - values[1]
-                + values[2]
+        for metric in metrics:
+            result[metric] = to_number(
+                current_data.get(metric)
             )
 
-        except (TypeError, ValueError):
+        return result
+
+    # 1Q～3QのTTM計算
+    prior_key = f"{fiscal_year - 1}_{quarter}Q"
+    previous_full_year_key = f"{fiscal_year - 1}_4Q"
+
+    prior_data = combined_data.get(prior_key, {})
+    previous_full_year_data = combined_data.get(
+        previous_full_year_key,
+        {}
+    )
+
+    if not isinstance(prior_data, dict):
+        return result
+
+    if not isinstance(previous_full_year_data, dict):
+        return result
+
+    for metric in metrics:
+
+        current_value = to_number(
+            current_data.get(metric)
+        )
+
+        prior_value = to_number(
+            prior_data.get(metric)
+        )
+
+        previous_full_year_value = to_number(
+            previous_full_year_data.get(metric)
+        )
+
+        if (
+            current_value is None
+            or prior_value is None
+            or previous_full_year_value is None
+        ):
             continue
+
+        result[metric] = (
+            current_value
+            - prior_value
+            + previous_full_year_value
+        )
+
+    return result
+
+
+def calculate_latest_quarter_annualized(
+    combined_data,
+    period_str,
+    stock_meta
+):
+    """
+    直近四半期単独の数値を年換算する。
+
+    売上高・営業利益：四半期単独値 × 4
+
+    経常利益：年換算営業利益に会社予想の差額を反映。
+
+    純利益：既存の推計式を使用。
+    """
+
+    result = {
+        "revenue": None,
+        "gross_profit": None,
+        "operating_income": None,
+        "ordinary_income": None,
+        "net_income": None
+    }
+
+    if not isinstance(combined_data, dict):
+        return result
+
+    fiscal_year, quarter = get_period_info(period_str)
+
+    if fiscal_year is None or quarter is None:
+        return result
+
+    current_key = f"{fiscal_year}_{quarter}Q"
+
+    current_data = combined_data.get(current_key, {})
+
+    if not isinstance(current_data, dict):
+        return result
+
+    # 四半期単独値を取得
+    current_revenue = to_number(
+        current_data.get("revenue")
+    )
+
+    current_operating = to_number(
+        current_data.get("operating_income")
+    )
+
+    if quarter == 1:
+        # 1Qは累計値がそのまま単独値
+        quarter_revenue = current_revenue
+        quarter_operating = current_operating
+
+    else:
+        # 2Q～4Qは前四半期累計を差し引く
+        previous_key = f"{fiscal_year}_{quarter - 1}Q"
+
+        previous_data = combined_data.get(
+            previous_key,
+            {}
+        )
+
+        if not isinstance(previous_data, dict):
+            previous_data = {}
+
+        previous_revenue = to_number(
+            previous_data.get("revenue")
+        )
+
+        previous_operating = to_number(
+            previous_data.get("operating_income")
+        )
+
+        quarter_revenue = (
+            current_revenue - previous_revenue
+            if current_revenue is not None
+            and previous_revenue is not None
+            else None
+        )
+
+        quarter_operating = (
+            current_operating - previous_operating
+            if current_operating is not None
+            and previous_operating is not None
+            else None
+        )
+
+    # 売上高・営業利益を4倍
+    if quarter_revenue is not None:
+        result["revenue"] = quarter_revenue * 4
+
+    if quarter_operating is not None:
+        result["operating_income"] = (
+            quarter_operating * 4
+        )
+
+    # 経常利益は会社予想の差額を反映
+    result["ordinary_income"] = (
+        calculate_ordinary_from_forecast(
+            result["operating_income"],
+            stock_meta
+        )
+    )
+
+    # 純利益
+    if result["ordinary_income"] is not None:
+
+        dilution_ratio = calculate_dilution_ratio(
+            stock_meta
+        )
+
+        parent_ratio = calculate_parent_ratio(
+            stock_meta
+        )
+
+        result["net_income"] = (
+            result["ordinary_income"]
+            * 0.7
+            * dilution_ratio
+            * parent_ratio
+        )
 
     return result
 
@@ -237,17 +430,11 @@ def calculate_auto_forecast(
         stock_meta.get("analyzed_period", "")
     )
 
-    match = re.search(
-        r"(\d+)年.*?(\d+)Q",
-        period_str
-    )
+    _, quarter = get_period_info(period_str)
 
-    if not match:
+    if quarter is None:
         return None, "決算期を判定できません。"
 
-    quarter = int(match.group(2))
-
-    # 希薄化率・支配株主持分率
     dilution_ratio = calculate_dilution_ratio(
         stock_meta
     )
@@ -256,7 +443,6 @@ def calculate_auto_forecast(
         stock_meta
     )
 
-    # 今期予想
     forecast_revenue = to_number(
         forecast.get("revenue")
     )
@@ -269,21 +455,20 @@ def calculate_auto_forecast(
         forecast.get("ordinary_income")
     )
 
-    # 4Qの場合
+    # 4Qの場合は今期会社予想を採用
     if quarter == 4:
 
         revenue = forecast_revenue
 
         operating_income = forecast_operating
 
-        # 経常利益が空欄なら営業利益を採用
         ordinary_income = (
             forecast_ordinary
             if forecast_ordinary is not None
             else forecast_operating
         )
 
-    # 1Q～3Qの場合
+    # 1Q～3Qの場合は直近1年実績を採用
     else:
 
         revenue = to_number(
@@ -297,23 +482,20 @@ def calculate_auto_forecast(
         if operating_income is None:
             return None, "直近1年実績の営業利益を計算できません。"
 
-        # 今期予想の営業利益・経常利益の差額を反映
-        if (
-            forecast_operating is not None
-            and forecast_ordinary is not None
-        ):
+        # calculate_ttmで実績が取得できていれば使用
+        ordinary_income = to_number(
+            ttm.get("ordinary_income")
+        )
+
+        # 実績がなければ会社予想の差額を反映
+        if ordinary_income is None:
 
             ordinary_income = (
-                operating_income
-                - (
-                    forecast_operating
-                    - forecast_ordinary
+                calculate_ordinary_from_forecast(
+                    operating_income,
+                    stock_meta
                 )
             )
-
-        else:
-            # 今期予想利益が空欄の場合
-            ordinary_income = operating_income
 
     if ordinary_income is None:
         return None, "経常利益を計算できません。"
@@ -359,72 +541,102 @@ def render_user_forecast(stock_meta, combined_data=None):
 
     period_str = stock_meta.get("analyzed_period", "")
 
-    combined_data = combined_data or {}
+    combined_data = (
+        combined_data
+        if isinstance(combined_data, dict)
+        else {}
+    )
 
+    # --------------------------------
     # 直近1年実績
+    # --------------------------------
+
     ttm = calculate_ttm(
         combined_data,
         period_str
     )
 
-    period_match = re.search(
-        r"(\d+)年.*?(\d+)Q",
-        str(period_str)
+    _, quarter = get_period_info(period_str)
+
+    is_ttm_display = quarter is not None
+
+    # 経常利益が実績データにない場合は会社予想差額を反映
+    if (
+        ttm["ordinary_income"] is None
+        and ttm["operating_income"] is not None
+    ):
+        ttm["ordinary_income"] = (
+            calculate_ordinary_from_forecast(
+                ttm["operating_income"],
+                stock_meta
+            )
+        )
+
+    # 4Qの場合、純利益は既存の推計式
+    # 1Q～3Qは実績TTMを優先し、取得できなければ推計
+    if quarter == 4 or ttm["net_income"] is None:
+
+        if ttm["ordinary_income"] is not None:
+
+            ttm["net_income"] = (
+                ttm["ordinary_income"]
+                * 0.7
+                * calculate_dilution_ratio(stock_meta)
+                * calculate_parent_ratio(stock_meta)
+            )
+
+    # --------------------------------
+    # 直近四半期×4
+    # --------------------------------
+
+    annualized = calculate_latest_quarter_annualized(
+        combined_data,
+        period_str,
+        stock_meta
     )
 
-    is_ttm_display = (
-        period_match is not None
-        and int(period_match.group(2)) != 4
-    )
-
-    def format_ttm(value):
+    def format_value(value):
         if value is None:
             return "-"
         return f"{value:,.0f}"
 
+    # --------------------------------
+    # 表示データ作成
+    # --------------------------------
+
     rows = [
         {
             "項目": "売上高",
-            **(
-                {"直近1年実績": format_ttm(ttm["revenue"])}
-                if is_ttm_display else {}
-            ),
+            "直近1年実績": format_value(ttm["revenue"]),
+            "直近四半期×4": format_value(annualized["revenue"]),
             "独自予想(1期目)": year1.get("revenue"),
             "独自予想(2期目)": year2.get("revenue")
         },
         {
             "項目": "売上総利益",
-            **(
-                {"直近1年実績": "-"}
-                if is_ttm_display else {}
-            ),
+            "直近1年実績": "-",
+            "直近四半期×4": "-",
             "独自予想(1期目)": year1.get("gross_profit"),
             "独自予想(2期目)": year2.get("gross_profit")
         },
         {
             "項目": "営業利益",
-            **(
-                {"直近1年実績": format_ttm(ttm["operating_income"])}
-                if is_ttm_display else {}
-            ),
+            "直近1年実績": format_value(ttm["operating_income"]),
+            "直近四半期×4": format_value(annualized["operating_income"]),
             "独自予想(1期目)": year1.get("operating_income"),
             "独自予想(2期目)": year2.get("operating_income")
         },
         {
             "項目": "経常利益",
-            **(
-                {"直近1年実績": "-"}
-                if is_ttm_display else {}
-            ),
+            "直近1年実績": format_value(ttm["ordinary_income"]),
+            "直近四半期×4": format_value(annualized["ordinary_income"]),
             "独自予想(1期目)": year1.get("ordinary_income"),
             "独自予想(2期目)": year2.get("ordinary_income")
         },
         {
             "項目": "純利益",
-            **(
-                {"直近1年実績": format_ttm(ttm["net_income"])}
-                if is_ttm_display else {}
-            ),
+            "直近1年実績": format_value(ttm["net_income"]),
+            "直近四半期×4": format_value(annualized["net_income"]),
             "独自予想(1期目)": year1.get("net_income"),
             "独自予想(2期目)": year2.get("net_income")
         }
@@ -432,26 +644,46 @@ def render_user_forecast(stock_meta, combined_data=None):
 
     forecast_df = pd.DataFrame(rows)
 
-    # 自動計算結果があれば反映
+    # --------------------------------
+    # 過去の自動計算結果を反映
+    # --------------------------------
+
     auto_result_key = f"auto_forecast_result_{ticker}"
 
     if auto_result_key in st.session_state:
-        forecast_df = st.session_state[auto_result_key].copy()
 
+        saved_auto_df = st.session_state[auto_result_key]
 
-    # --------------------------------
+        # 実績列は最新データから毎回再計算する
+        # 自動計算結果からは独自予想列だけ引き継ぐ
+        if isinstance(saved_auto_df, pd.DataFrame):
+
+            for col in [
+                "独自予想(1期目)",
+                "独自予想(2期目)"
+            ]:
+
+                if col in saved_auto_df.columns:
+
+                    for index in forecast_df.index:
+
+                        forecast_df.loc[
+                            index,
+                            col
+                        ] = saved_auto_df.loc[
+                            index,
+                            col
+                        ]
+
     # 数値・文字列混在によるTypeError対策
-    # --------------------------------
-
     forecast_columns = [
         "独自予想(1期目)",
         "独自予想(2期目)"
     ]
 
     for col in forecast_columns:
-        if col in forecast_df.columns:
-            forecast_df[col] = forecast_df[col].astype(object)
-    
+        forecast_df[col] = forecast_df[col].astype(object)
+
     # --------------------------------
     # 1期目自動計算ボタン
     # --------------------------------
@@ -475,7 +707,6 @@ def render_user_forecast(stock_meta, combined_data=None):
 
         else:
 
-            # 既存値をすべて上書き
             forecast_df.loc[
                 forecast_df["項目"] == "売上高",
                 "独自予想(1期目)"
@@ -501,8 +732,9 @@ def render_user_forecast(stock_meta, combined_data=None):
                 "独自予想(1期目)"
             ] = auto_result["net_income"]
 
-            # data_editorに自動計算結果を反映
-            st.session_state[f"auto_forecast_result_{ticker}"] = forecast_df.copy()
+            st.session_state[
+                auto_result_key
+            ] = forecast_df.copy()
 
             st.success("1期目の自動計算が完了しました。")
 
@@ -518,16 +750,14 @@ def render_user_forecast(stock_meta, combined_data=None):
 
             st.write("✏️ 独自収支予想")
 
-            disabled_columns = (
-                ["直近1年実績"]
-                if is_ttm_display else []
-            )
-
             edited_df = st.data_editor(
                 forecast_df,
                 hide_index=True,
                 width="stretch",
-                disabled=disabled_columns,
+                disabled=[
+                    "直近1年実績",
+                    "直近四半期×4"
+                ],
                 key=editor_key
             )
 
@@ -548,7 +778,10 @@ def render_user_forecast(stock_meta, combined_data=None):
     if submitted:
 
         save_df = edited_df.drop(
-            columns=["直近1年実績"],
+            columns=[
+                "直近1年実績",
+                "直近四半期×4"
+            ],
             errors="ignore"
         )
 
@@ -559,4 +792,3 @@ def render_user_forecast(stock_meta, combined_data=None):
         )
 
         st.success("独自予想を更新しました")
-
