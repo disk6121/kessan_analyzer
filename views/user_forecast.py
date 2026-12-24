@@ -703,16 +703,11 @@ def render_user_forecast(stock_meta, combined_data=None):
     # 過去の自動計算結果を反映
     # --------------------------------
 
-    # 数値・文字列混在によるTypeError対策
-    # 独自予想列を先にobject型へ変換する
+    # 独自予想列
     forecast_columns = [
         "独自予想(1期目)",
         "独自予想(2期目)"
     ]
-
-    for col in forecast_columns:
-        if col in forecast_df.columns:
-            forecast_df[col] = forecast_df[col].astype(object)
 
     # 自動計算結果の復元
     auto_result_key = f"auto_forecast_result_{ticker}"
@@ -732,18 +727,32 @@ def render_user_forecast(stock_meta, combined_data=None):
                     and col in forecast_df.columns
                 ):
 
+                    # 代入前に数値型へ統一
+                    forecast_df[col] = pd.to_numeric(
+                        forecast_df[col],
+                        errors="coerce"
+                    )
+
                     for index in forecast_df.index:
 
                         if index in saved_auto_df.index:
 
-                            forecast_df.loc[
-                                index,
-                                col
-                            ] = saved_auto_df.loc[
-                                index,
-                                col
-                            ]
+                            value = pd.to_numeric(
+                                saved_auto_df.loc[index, col],
+                                errors="coerce"
+                            )
 
+                            forecast_df.loc[index, col] = value
+
+    # 編集可能な数値型に統一
+    for col in forecast_columns:
+
+        if col in forecast_df.columns:
+
+            forecast_df[col] = pd.to_numeric(
+                forecast_df[col],
+                errors="coerce"
+            ).astype("float64")
     # --------------------------------
     # 1期目自動計算ボタン
     # --------------------------------
