@@ -703,6 +703,18 @@ def render_user_forecast(stock_meta, combined_data=None):
     # 過去の自動計算結果を反映
     # --------------------------------
 
+    # 数値・文字列混在によるTypeError対策
+    # 独自予想列を先にobject型へ変換する
+    forecast_columns = [
+        "独自予想(1期目)",
+        "独自予想(2期目)"
+    ]
+
+    for col in forecast_columns:
+        if col in forecast_df.columns:
+            forecast_df[col] = forecast_df[col].astype(object)
+
+    # 自動計算結果の復元
     auto_result_key = f"auto_forecast_result_{ticker}"
 
     if auto_result_key in st.session_state:
@@ -713,31 +725,24 @@ def render_user_forecast(stock_meta, combined_data=None):
         # 自動計算結果からは独自予想列だけ引き継ぐ
         if isinstance(saved_auto_df, pd.DataFrame):
 
-            for col in [
-                "独自予想(1期目)",
-                "独自予想(2期目)"
-            ]:
+            for col in forecast_columns:
 
-                if col in saved_auto_df.columns:
+                if (
+                    col in saved_auto_df.columns
+                    and col in forecast_df.columns
+                ):
 
                     for index in forecast_df.index:
 
-                        forecast_df.loc[
-                            index,
-                            col
-                        ] = saved_auto_df.loc[
-                            index,
-                            col
-                        ]
+                        if index in saved_auto_df.index:
 
-    # 数値・文字列混在によるTypeError対策
-    forecast_columns = [
-        "独自予想(1期目)",
-        "独自予想(2期目)"
-    ]
-
-    for col in forecast_columns:
-        forecast_df[col] = forecast_df[col].astype(object)
+                            forecast_df.loc[
+                                index,
+                                col
+                            ] = saved_auto_df.loc[
+                                index,
+                                col
+                            ]
 
     # --------------------------------
     # 1期目自動計算ボタン
