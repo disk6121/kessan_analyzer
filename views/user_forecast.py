@@ -407,6 +407,44 @@ def calculate_parent_ratio(stock_meta):
         net_assets - non_controlling
     ) / net_assets
 
+def calculate_eps(net_income, stock_meta):
+    """
+    EPS = 純利益（百万円）× 1,000,000
+          /（発行済株式数 - 自己株式数）
+    """
+
+    net_income = to_number(net_income)
+
+    shares_issued = to_number(
+        stock_meta.get("shares_issued")
+    )
+
+    treasury_shares = to_number(
+        stock_meta.get("treasury_shares")
+    )
+
+    if (
+        net_income is None
+        or shares_issued is None
+        or shares_issued <= 0
+    ):
+        return None
+
+    if treasury_shares is None:
+        treasury_shares = 0
+
+    outstanding_shares = (
+        shares_issued - treasury_shares
+    )
+
+    if outstanding_shares <= 0:
+        return None
+
+    return (
+        net_income * 1_000_000
+        / outstanding_shares
+    )
+
 
 def calculate_auto_forecast(
     stock_meta,
@@ -639,6 +677,23 @@ def render_user_forecast(stock_meta, combined_data=None):
             "直近四半期×4": format_value(annualized["net_income"]),
             "独自予想(1期目)": year1.get("net_income"),
             "独自予想(2期目)": year2.get("net_income")
+        },
+        {
+            "項目": "EPS（円）",
+            "直近1年実績": format_value(
+                calculate_eps(
+                    ttm["net_income"],
+                    stock_meta
+                )
+            ),
+            "直近四半期×4": format_value(
+                calculate_eps(
+                    annualized["net_income"],
+                    stock_meta
+                )
+            ),
+            "独自予想(1期目)": "-",
+            "独自予想(2期目)": "-"
         }
     ]
 
@@ -784,6 +839,10 @@ def render_user_forecast(stock_meta, combined_data=None):
             ],
             errors="ignore"
         )
+
+        save_df = save_df[
+            save_df["項目"] != "EPS（円）"
+        ]
 
         update_user_forecast(
             stock_meta,
