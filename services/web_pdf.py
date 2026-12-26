@@ -11,6 +11,48 @@ from services.analysis_loader import restore_analysis_to_session
 from services.analysis_loader import load_saved_reports_to_session
 from services.analysis_manager import manage_analysis
 
+import re
+import time
+import requests
+import streamlit as st
+
+from bs4 import BeautifulSoup
+from pypdf import PdfReader
+from io import BytesIO
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from urllib.parse import urljoin
+
+
+
+# ==========================================================
+# Web検索・決算短信PDF取得
+# ==========================================================
+
+class WebPDFFile:
+    """
+    Webから取得したPDFを、
+    StreamlitのUploadedFileと同じように扱うためのクラス
+    """
+
+    def __init__(self, name, data):
+        self.name = name
+        self.data = data
+
+    def getbuffer(self):
+        return memoryview(self.data)
+
+    def getvalue(self):
+        return self.data
+
+    def read(self):
+        return self.data
+
+    def seek(self, position):
+        self._buffer = io.BytesIO(self.data)
+        self._buffer.seek(position)
+
+
 
 def download_pdf_from_url(url):
 
