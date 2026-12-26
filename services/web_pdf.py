@@ -8,6 +8,7 @@ import json
 
 
 from services.analysis_loader import restore_analysis_to_session
+from services.analysis_loader import restore_saved_user_data_to_session
 from services.analysis_loader import load_saved_reports_to_session
 from services.analysis_manager import manage_analysis
 
