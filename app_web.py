@@ -462,7 +462,7 @@ if not df_db.empty:
             "参考銘柄に表示する最低乖離率（％）",
             min_value=0,
             max_value=100,
-            value=50,
+            value=40,
             step=5
         )
 
