@@ -830,7 +830,364 @@ if not df_db.empty:
                 show_date=True,
             )
 
-# 【1-7】過去の分析結果詳細の呼び出し
+
+# 【1-7】銘柄スクリーニング
+    st.divider()
+    st.subheader("🔎 銘柄スクリーニング")
+
+    st.caption(
+        "保存済み企業の決算データ・財務指標を使って、"
+        "複数条件で銘柄を絞り込みます。"
+    )
+
+    with st.expander("⚙️ スクリーニング条件", expanded=True):
+        with st.form("stock_screening_form"):
+            st.markdown("#### ① 四半期業績")
+            st.caption(
+                "成長率は四半期単独の実績値を使って計算します。"
+            )
+            col1, col2 = st.columns(2)
+            with col1:
+                st.markdown("**売上高**")
+
+                revenue_qoq_range = screening_range_input(
+                    "前四半期比（%）",
+                    "screen_revenue_qoq"
+                )
+
+                revenue_yoy_range = screening_range_input(
+                    "前年同期比（%）",
+                    "screen_revenue_yoy"
+                )
+
+            with col2:
+                st.markdown("**営業利益**")
+
+                operating_income_qoq_range = screening_range_input(
+                    "前四半期比（%）",
+                    "screen_operating_income_qoq"
+                )
+
+                operating_income_yoy_range = screening_range_input(
+                    "前年同期比（%）",
+                    "screen_operating_income_yoy"
+                )
+
+            st.divider()
+            st.markdown("#### ② 収益性")
+            col1, col2 = st.columns(2)
+            with col1:
+                operating_margin_range = screening_range_input(
+                    "営業利益率（%）",
+                    "screen_operating_margin"
+                )    
+            with col2:
+                roe_range = screening_range_input(
+                    "ROE（予想・%）",
+                    "screen_roe"
+                )
+
+            st.divider()
+            st.markdown("#### ③ 株価指標・企業規模")
+            col1, col2 = st.columns(2)
+            with col1:
+                per_range = screening_range_input(
+                    "PER（倍）",
+                    "screen_per"
+                )
+                pbr_range = screening_range_input(
+                    "PBR（倍）",
+                    "screen_pbr"
+                )
+            with col2:
+                dividend_range = screening_range_input(
+                    "配当利回り（%）",
+                    "screen_dividend"
+                )
+
+                market_cap_range = screening_range_input(
+                    "時価総額（億円）",
+                    "screen_market_cap"
+                )
+
+            st.divider()
+            submitted = st.form_submit_button(
+                "🔍 この条件で検索",
+                type="primary",
+                width="stretch"
+            )
+
+        if submitted:
+            with st.spinner("保存済み企業のデータを取得しています..."):
+            # ---------------------------------------------
+            # Supabaseから全企業データを取得
+            # ---------------------------------------------
+                companies_rows = screening_fetch_all("companies")
+                initial_rows = screening_fetch_all("initial_data")
+
+                # initial_dataをtickerで辞書化
+                initial_map = {
+                    screening_normalize_ticker(row.get("ticker")): row
+                    for row in initial_rows
+                }
+
+                # ---------------------------------------------
+                # 各銘柄のスクリーニングデータを作成
+                # ---------------------------------------------
+                records = []
+
+                for company in companies_rows:
+                    ticker = screening_normalize_ticker(
+                        company.get("ticker")
+                    )
+
+                    initial = initial_map.get(ticker)
+
+                    if not initial:
+                        continue
+
+                    record = screening_build_company(
+                        company,
+                        initial
+                    )
+
+                    if record:
+                        records.append(record)
+
+                result_df = pd.DataFrame(records)
+
+                # ---------------------------------------------
+                # 指定条件で絞り込み
+                # ---------------------------------------------
+                if not result_df.empty:
+
+                    conditions = [
+                        ("売上高QoQ(%)", revenue_qoq_range),
+                        ("売上高YoY(%)", revenue_yoy_range),
+                        ("営業利益QoQ(%)", operating_income_qoq_range),
+                        ("営業利益YoY(%)", operating_income_yoy_range),
+                        ("営業利益率(%)", operating_margin_range),
+                        ("ROE(予想)(%)", roe_range),
+                        ("PER", per_range),
+                        ("PBR", pbr_range),
+                        ("配当利回り(%)", dividend_range),
+                        ("時価総額(億円)", market_cap_range)
+                    ]
+
+                    for column, value_range in conditions:
+                        result_df = screening_filter_range(
+                            result_df,
+                            column,
+                            value_range[0],
+                            value_range[1]
+                        )
+
+                # 検索結果を保存
+                st.session_state.screening_result_df = result_df
+                st.session_state.screening_total_count = len(records)
+                st.session_state.screening_executed = True
+
+
+    # =========================================================
+    # 検索結果表示
+    # =========================================================
+    if st.session_state.get("screening_executed", False):
+        result_df = st.session_state.get(
+            "screening_result_df",
+            pd.DataFrame()
+        )
+
+        total_count = st.session_state.get(
+            "screening_total_count",
+            0
+        )
+
+        st.markdown("#### 📊 検索結果")
+
+        st.caption(
+            f"決算データがある銘柄：{total_count}件 "
+            f"｜ 条件に一致：{len(result_df)}件"
+        )
+
+        if result_df.empty:
+            st.info("条件に一致する銘柄はありませんでした。")
+        else:
+
+            # ---------------------------------------------
+            # 表示用DataFrame
+            # ---------------------------------------------
+            display_columns = [
+                "証券コード",
+                "企業名",
+                "最新決算期",
+                "売上高QoQ(%)",
+                "売上高YoY(%)",
+                "営業利益QoQ(%)",
+                "営業利益YoY(%)",
+                "営業利益率(%)",
+                "ROE(予想)(%)",
+                "PER",
+                "PBR",
+                "配当利回り(%)",
+                "時価総額(億円)",
+                "投資メモ"
+            ]
+
+            display_df = result_df[
+                display_columns
+            ].copy()
+
+            # ---------------------------------------------
+            # 数値の表示形式
+            # ---------------------------------------------
+            number_columns = [
+                "売上高QoQ(%)",
+                "売上高YoY(%)",
+                "営業利益QoQ(%)",
+                "営業利益YoY(%)",
+                "営業利益率(%)",
+                "ROE(予想)(%)",
+                "PER",
+                "PBR",
+                "配当利回り(%)",
+                "時価総額(億円)"
+            ]
+
+            column_config = {
+                "証券コード": st.column_config.TextColumn(
+                    "証券コード",
+                    width="small"
+                ),
+
+                "企業名": st.column_config.TextColumn(
+                    "企業名",
+                    width="medium"
+                ),
+
+                "最新決算期": st.column_config.TextColumn(
+                    "最新決算期",
+                    width="small"
+                ),
+
+                "売上高QoQ(%)": st.column_config.NumberColumn(
+                    "売上高QoQ",
+                    format="%.1f%%"
+                ),
+
+                "売上高YoY(%)": st.column_config.NumberColumn(
+                    "売上高YoY",
+                    format="%.1f%%"
+                ),
+
+                "営業利益QoQ(%)": st.column_config.NumberColumn(
+                    "営業利益QoQ",
+                    format="%.1f%%"
+                ),
+
+                "営業利益YoY(%)": st.column_config.NumberColumn(
+                    "営業利益YoY",
+                    format="%.1f%%"
+                ),
+
+                "営業利益率(%)": st.column_config.NumberColumn(
+                    "営業利益率",
+                    format="%.1f%%"
+                ),
+
+                "ROE(予想)(%)": st.column_config.NumberColumn(
+                    "ROE（予想）",
+                    format="%.1f%%"
+                ),
+
+                "PER": st.column_config.NumberColumn(
+                    "PER",
+                    format="%.1f倍"
+                ),
+
+                "PBR": st.column_config.NumberColumn(
+                    "PBR",
+                    format="%.2f倍"
+                ),
+
+                "配当利回り(%)": st.column_config.NumberColumn(
+                    "配当利回り",
+                    format="%.2f%%"
+                ),
+    
+                "時価総額(億円)": st.column_config.NumberColumn(
+                    "時価総額（億円）",
+                    format="%.1f"
+                ),
+
+                "投資メモ": st.column_config.TextColumn(
+                    "投資メモ",
+                    width="large"
+                )
+            }
+
+            st.dataframe(
+                display_df,
+                column_config=column_config,
+                width="stretch",
+                hide_index=True,
+                height=550
+            )
+
+            # ---------------------------------------------
+            # CSVダウンロード
+            # ---------------------------------------------
+            csv_data = display_df.to_csv(
+                index=False,
+                encoding="utf-8-sig"
+            )
+
+            st.download_button(
+                "📥 検索結果をCSVでダウンロード",
+                data=csv_data,
+                file_name="銘柄スクリーニング結果.csv",
+                mime="text/csv",
+                width="stretch"
+            )
+
+            # ---------------------------------------------
+            # 既存の分析画面で銘柄を開く
+            # ---------------------------------------------
+            st.divider()
+            st.markdown("#### 📂 選択した銘柄の分析画面を開く")
+
+            ticker_options = result_df["証券コード"].astype(str).tolist()
+
+            ticker_name_map = dict(
+                zip(
+                    result_df["証券コード"].astype(str),
+                    result_df["企業名"].astype(str)
+                )
+            )
+
+            selected_screening_ticker = st.selectbox(
+                "分析する銘柄",
+                options=ticker_options,
+                format_func=lambda x: (
+                    f"{x}　{ticker_name_map.get(x, '')}"
+                ),
+                key="screening_selected_ticker"
+            )
+
+            if st.button(
+                "📊 この銘柄の分析画面を開く",
+                type="primary",
+                width="stretch",
+                key="open_screening_analysis"
+            ):
+
+                st.session_state.selected_ticker = (
+                    selected_screening_ticker
+                )
+
+                st.rerun()
+
+    
+# 【1-8】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
 
     if "selected_ticker" in st.session_state:
