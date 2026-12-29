@@ -45,10 +45,8 @@ from services.screening_service import screening_filter_range
 from services.screening_service import screening_range_input
 from views.analysis_view import render_analysis_visuals
 
-import re
 import time
 import requests
-import streamlit as st
 
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
@@ -56,6 +54,7 @@ from io import BytesIO
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import urljoin
+from urllib.parse import urlencode
 from database.supabase_client import supabase
 
 # =========================================================
@@ -1175,10 +1174,22 @@ if not df_db.empty:
 
                     st.rerun()
 
-    
 # 【1-8】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
 
+    # ---------------------------------------------------------
+    # URLパラメータから別タブ用の証券コードを取得
+    # ---------------------------------------------------------
+    url_ticker = st.query_params.get("ticker", "")
+    open_saved_mode = st.query_params.get("mode", "")
+
+    # 別タブから開いた場合はURLの証券コードを優先
+    if open_saved_mode == "saved" and url_ticker:
+        st.session_state.input_ticker = url_ticker
+
+    # ---------------------------------------------------------
+    # 証券コード入力
+    # ---------------------------------------------------------
     if "selected_ticker" in st.session_state:
         ticker = st.session_state.pop("selected_ticker")
         st.session_state.input_ticker = ticker
@@ -1190,34 +1201,140 @@ if not df_db.empty:
         placeholder="例: 7203"
     ).strip()
 
-    if input_ticker:
-        # 現在の分析結果を取得
+    # ---------------------------------------------------------
+    # ボタン表示
+    # ---------------------------------------------------------
+    if input_ticker and len(input_ticker) == 4 and input_ticker.isdigit():
+
+        col1, col2 = st.columns(2)
+        with col1:
+            load_button = st.button(
+                "📂 この画面で開く",
+                use_container_width=True
+            )
+        with col2:
+            # Streamlit CloudのアプリURLを取得
+            base_url = "https://kessananalyzer-6gcx7fg86rx6jswqnueafn.streamlit.app/"
+
+            new_tab_url = (
+                f"{base_url}?"
+                f"{urlencode({'ticker': input_ticker, 'mode': 'saved'})}"
+            )
+
+            st.link_button(
+                "↗ 別タブで開く",
+                new_tab_url,
+                use_container_width=True
+            )
+
+        # -----------------------------------------------------
+        # 通常画面での過去データ呼び出し
+        # -----------------------------------------------------
+        if load_button:
+
+            # 現在の分析結果を取得
+            current_analysis = st.session_state.get(
+                "current_analysis",
+                {}
+            )
+
+            current_meta = current_analysis.get("meta", {})
+
+            current_ticker = str(
+                current_meta.get("ticker", "")
+            ).replace(".T", "").strip()
+
+            # 銘柄が変わった場合、または分析結果がない場合だけDBから読み込む
+            if (
+                not current_analysis
+                or current_ticker != input_ticker
+            ):
+
+                loaded = prepare_analysis_for_view(input_ticker)
+
+                if loaded:
+
+                    # 保存済みデータをセッションに復元
+                    restore_analysis_to_session(
+                        input_ticker,
+                        loaded
+                    )
+
+                    # 現在の分析結果を設定
+                    st.session_state.current_analysis = {
+                        "meta": loaded["meta"],
+                        "combined": loaded["combined"],
+                        "seg": loaded["seg"],
+                        "source": "pdf"
+                    }
+
+                    current_analysis = st.session_state.current_analysis
+
+                    st.info(
+                        f"📁 データベースから過去データをロードしました。"
+                        f"対象企業: {loaded['meta']['company_name']} "
+                        f"({loaded['meta']['ticker']}.T)"
+                    )
+
+                else:
+                    st.error(
+                        "該当する企業の保存データが見つかりませんでした。"
+                    )
+
+                    st.stop()
+
+            else:
+                # すでに同じ銘柄の分析結果がある場合は再ロードしない
+                current_analysis = st.session_state.current_analysis
+
+            # 企業名を取得
+            company_name = current_analysis["meta"].get(
+                "company_name",
+                ""
+            )
+
+            # 最新決算短信をWeb検索
+            with st.expander("最新決算取得"):
+                render_web_kessan_search(
+                    input_ticker,
+                    company_name,
+                    api_key
+                )
+
+    # ---------------------------------------------------------
+    # 別タブから開いた場合の自動ロード
+    # ---------------------------------------------------------
+    if (
+        open_saved_mode == "saved"
+        and url_ticker
+        and len(url_ticker) == 4
+        and url_ticker.isdigit()
+    ):
+
         current_analysis = st.session_state.get(
             "current_analysis",
             {}
         )
 
         current_meta = current_analysis.get("meta", {})
+
         current_ticker = str(
             current_meta.get("ticker", "")
         ).replace(".T", "").strip()
 
-        # 銘柄が変わった場合、または分析結果がない場合だけDBから読み込む
         if (
             not current_analysis
-            or current_ticker != input_ticker
+            or current_ticker != url_ticker
         ):
 
-            loaded = prepare_analysis_for_view(input_ticker)
+            loaded = prepare_analysis_for_view(url_ticker)
 
             if loaded:
-                # 保存済みデータをセッションに復元
                 restore_analysis_to_session(
-                    input_ticker,
+                    url_ticker,
                     loaded
                 )
 
-                # 現在の分析結果を設定
                 st.session_state.current_analysis = {
                     "meta": loaded["meta"],
                     "combined": loaded["combined"],
@@ -1225,38 +1342,15 @@ if not df_db.empty:
                     "source": "pdf"
                 }
 
-                current_analysis = st.session_state.current_analysis
-
-                st.info(
-                    f"📁 データベースから過去データをロードしました。"
-                    f"対象企業: {loaded['meta']['company_name']} "
-                    f"({loaded['meta']['ticker']}.T)"
+                st.success(
+                    f"📁 {loaded['meta']['company_name']} "
+                    f"の過去データをロードしました。"
                 )
 
             else:
                 st.error(
                     "該当する企業の保存データが見つかりませんでした。"
                 )
-
-                st.stop()
-
-        else:
-            # すでに同じ銘柄の分析結果がある場合は再ロードしない
-            current_analysis = st.session_state.current_analysis
-
-        # 企業名を取得
-        company_name = current_analysis["meta"].get(
-            "company_name",
-            ""
-        )
-
-        # 最新決算短信をWeb検索
-        with st.expander("最新決算取得"):
-            render_web_kessan_search(
-                input_ticker,
-                company_name,
-                api_key
-            )
 
 
 # ---------------------------------------------------------
