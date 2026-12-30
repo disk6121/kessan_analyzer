@@ -520,17 +520,24 @@ def render_peer_comparison(tic, comp, analysis):
 
         st.success("同業他社比較表を更新しました")
 
+
+
     # ----------------------------------
-    # 同業他社リンク
+    # 同業他社リンク（別タブで開く）
     # ----------------------------------
 
     st.markdown("#### 同業他社リンク")
+
+    from urllib.parse import urlencode
 
     peer_df = st.session_state.peer_comparison_df
 
     cols = st.columns(5)
 
     i = 0
+
+    # Streamlit CloudのアプリURL
+    base_url = "https://kessananalyzer-6gcx7fg86rx6jswqnueafn.streamlit.app/"
 
     for _, row in peer_df.iterrows():
 
@@ -540,14 +547,21 @@ def render_peer_comparison(tic, comp, analysis):
         if not ticker or ticker == ticker_key(tic):
             continue
 
+        # 別タブ用URL
+        peer_url = (
+            f"{base_url}?"
+            f"{urlencode({
+                'ticker': ticker,
+                'mode': 'saved'
+            })}"
+        )
+
         with cols[i % 5]:
 
-            if st.button(
+            st.link_button(
                 company,
-                key=f"peer_{tic}_{ticker}",
+                peer_url,
                 use_container_width=True
-            ):
-                st.session_state.selected_ticker = ticker
-                st.rerun()
+            )
 
         i += 1
