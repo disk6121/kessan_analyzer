@@ -1138,7 +1138,7 @@ if not df_db.empty:
                 )
 
                 # ---------------------------------------------
-                # 既存の分析画面で銘柄を開く
+                # 選択した銘柄を別タブで開く
                 # ---------------------------------------------
                 st.divider()
                 st.markdown("#### 📂 選択した銘柄の分析画面を開く")
@@ -1161,18 +1161,32 @@ if not df_db.empty:
                     key="screening_selected_ticker"
                 )
 
-                if st.button(
-                    "📊 この銘柄の分析画面を開く",
+                # ---------------------------------------------
+                # 選択銘柄のURLを生成
+                # ---------------------------------------------
+                from urllib.parse import urlencode
+
+                base_url = "https://kessananalyzer-6gcx7fg86rx6jswqnueafn.streamlit.app/"
+
+                new_tab_url = (
+                    f"{base_url}?"
+                    f"{urlencode({
+                        'ticker': selected_screening_ticker,
+                        'mode': 'saved'
+                    })}"
+                )
+
+                # ---------------------------------------------
+                # 別タブで分析画面を開く
+                # ---------------------------------------------
+                st.link_button(
+                    "📊 この銘柄の分析画面を別タブで開く",
+                    new_tab_url,
                     type="primary",
-                    width="stretch",
-                    key="open_screening_analysis"
-                ):
+                    use_container_width=True
+                )
 
-                    st.session_state.selected_ticker = (
-                        selected_screening_ticker
-                    )
 
-                    st.rerun()
 
 # 【1-8】過去の分析結果詳細の呼び出し
     st.write("#### 📂 過去の分析結果を呼び出す")
