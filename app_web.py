@@ -1287,20 +1287,6 @@ if not df_db.empty:
                 # すでに同じ銘柄の分析結果がある場合は再ロードしない
                 current_analysis = st.session_state.current_analysis
 
-            # 企業名を取得
-            company_name = current_analysis["meta"].get(
-                "company_name",
-                ""
-            )
-
-            # 最新決算短信をWeb検索
-            with st.expander("最新決算取得"):
-                render_web_kessan_search(
-                    input_ticker,
-                    company_name,
-                    api_key
-                )
-
     # ---------------------------------------------------------
     # 別タブから開いた場合の自動ロード
     # ---------------------------------------------------------
@@ -1352,6 +1338,39 @@ if not df_db.empty:
                     "該当する企業の保存データが見つかりませんでした。"
                 )
 
+
+    # ---------------------------------------------------------
+    # Web決算短信の検索・分析
+    # ---------------------------------------------------------
+    current_analysis = st.session_state.get(
+        "current_analysis",
+        {}
+    )
+
+    current_meta = current_analysis.get("meta", {})
+
+    current_ticker = str(
+        current_meta.get("ticker", "")
+    ).replace(".T", "").strip()
+
+    # 入力銘柄と現在表示中の分析銘柄が一致する場合のみ表示
+    if (
+        input_ticker
+        and current_analysis
+        and current_ticker == input_ticker
+    ):
+
+        company_name = current_meta.get(
+            "company_name",
+            ""
+        )
+
+        with st.expander("最新決算取得"):
+            render_web_kessan_search(
+                input_ticker,
+                company_name,
+                api_key
+            )
 
 # ---------------------------------------------------------
 # 【構成２】分析エリア（新規解析）
